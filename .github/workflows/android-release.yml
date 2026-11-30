@@ -34,8 +34,11 @@ jobs:
           cache-read-only: "true"
 
       - name: Lint 与单元测试
+        env:
+          # 单元测试按 fork 并行；326 个测试类串行跑要 283s，4 核并行能显著压缩
+          TEST_MAX_FORK: "4"
         run: >-
-          ./gradlew --no-daemon
+          ./gradlew --no-daemon --continue
           :app:lintDebug :app:testDebugUnitTest
 
       - name: 上传检查报告

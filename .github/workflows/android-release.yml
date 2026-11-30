@@ -268,3 +268,50 @@ jobs:
           --verify-tag
           --title "$GITHUB_REF_NAME"
           --generate-notes
+
+  # 编译一旦失败，把错误摘出来写成提交评论：提交评论是公开可读的，不需要任何凭据
+  # 就能定位问题，也不用为了看日志去翻 Actions 页面。该 job 不接触签名 Secrets。
+  report-failure:
+    name: 汇报构建失败
+    needs: [verify, build-apks]
+    # main 推送时 verify 是 skipped，不带 always() 这个 job 会被连带跳过，所以要两个一起写
+    if: always() && failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: 摘出编译错误并发评论
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/report.md"
+          {
+            echo "自动构建失败：提交 ${GITHUB_SHA:0:7}，运行 ${GITHUB_RUN_ID}。"
+            echo
+          } > "$report"
+
+          for job_id in $(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.conclusion == "failure") | .id'); do
+            job_name="$(gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" --jq .name)"
+            echo "## $job_name" >> "$report"
+            if ! gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" \
+                > "$RUNNER_TEMP/job.zip" 2>/dev/null; then
+              echo "日志尚未就绪，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
+              continue
+            fi
+            # 日志是 zip 包；去掉时间戳前缀，只留错误上下文，免得评论被几万行刷屏
+            unzip -p "$RUNNER_TEMP/job.zip" \
+              | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' \
+              | grep -E 'FAILED|^e: |error:|Execution failed|Caused by:|BUILD FAILED|What went wrong|^> Task' \
+              | tail -n 120 \
+              | sed 's/^/    /' >> "$report" || echo "    未匹配到错误行" >> "$report"
+            echo >> "$report"
+          done
+
+          jq -Rs '{body: .}' "$report" > "$RUNNER_TEMP/payload.json"
+          gh api -X POST "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" \
+            --input "$RUNNER_TEMP/payload.json" > /dev/null

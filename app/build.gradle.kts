@@ -135,6 +135,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Robolectric 在高版本 JDK 下需要访问内部 API，参数只作用于测试 JVM。
         unitTests.all {
+            // 单元测试默认只在单个 fork 里串行跑，CI 的 4 核基本闲置。326 个测试类，
+            // 实测 testDebugUnitTest 独占 283s。按核数并行，CI 通过 TEST_MAX_FORK 传入。
+            it.maxParallelForks = (System.getenv("TEST_MAX_FORK")
+                ?: Runtime.getRuntime().availableProcessors().coerceAtMost(4).toString()).toInt()
             it.jvmArgs(
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.util=ALL-UNNAMED",

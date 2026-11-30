@@ -29,15 +29,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # 与打包 job 共用同一份配置缓存：任务图一致，谁先跑完谁存，另一个直接命中
-      - name: 还原配置缓存
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .gradle/configuration-cache
-          key: config-cache-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: |
-            config-cache-${{ runner.os }}-
-
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
         with:
@@ -76,18 +67,6 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      # setup-gradle 只缓存 ~/.gradle，configuration cache 存在项目目录的
-      # .gradle/configuration-cache 里，不接回来就每次都要重算任务图（约 18s）。
-      # 键带 run_id 让每次都能存新条目（Gradle 自己会校验内容是否仍可用），
-      # restore-keys 前缀命中上一次的，未命中只是退回重算，不会出错。
-      - name: 还原配置缓存
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .gradle/configuration-cache
-          key: config-cache-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: |
-            config-cache-${{ runner.os }}-
-
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
         with:
@@ -108,15 +87,13 @@ jobs:
             echo "::error::缺少 Release 签名 Secrets，请检查仓库的 Actions Secrets。"
             exit 1
           fi
-          # 落盘到工作区固定路径，不用 runner.temp：后者每次运行都是新目录，
-          # 而签名文件路径会被 Gradle 当作配置输入，一变 configuration cache 就整体失效
           printf '%s' "$ETA_RELEASE_KEYSTORE_BASE64" \
             | base64 --decode \
-            > .ci-eta-release.jks
+            > "$RUNNER_TEMP/eta-release.jks"
 
       - name: 构建 Debug 与 Release APK
         env:
-          ETA_RELEASE_STORE_FILE: ${{ github.workspace }}/.ci-eta-release.jks
+          ETA_RELEASE_STORE_FILE: ${{ runner.temp }}/eta-release.jks
           ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_RELEASE_STORE_PASSWORD }}
           ETA_RELEASE_KEY_ALIAS: ${{ secrets.ETA_RELEASE_KEY_ALIAS }}
           ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}

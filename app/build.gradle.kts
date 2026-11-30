@@ -27,7 +27,10 @@ val buildMetadata = providers.gradleProperty("eta.buildMetadata").orNull?.takeIf
 require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+"))) {
     "eta.buildMetadata 只能包含字母、数字、点和连字符"
 }
-val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
+// 提交号不再写进 versionName：versionName 会进入 AndroidManifest，一旦随提交变化，
+// manifest 合并、R8、资源打包等下游任务的缓存键就全部失效，CI 每次只能全量重跑。
+// 这里把提交号留到输出文件名上，manifest 与 versionName 保持稳定，缓存才跨提交复用。
+val buildFileSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 
 android {
     namespace = "io.github.mangi.eta"
@@ -69,12 +72,12 @@ android {
     buildTypes {
         debug {
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
-            versionNameSuffix = "-debug" + buildMetadataSuffix
+            versionNameSuffix = "-debug"
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
         }
         release {
-            versionNameSuffix = buildMetadataSuffix
+            versionNameSuffix = ""
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -150,9 +153,10 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        // 文件名只取 versionName：构建类型标记与 CI 构建元数据都由 versionNameSuffix 带出
+        // 文件名 = versionName + 构建元数据：versionName 保持稳定以复用缓存，
+        // 提交号只体现在这里，相邻构建的产物依旧不会互相覆盖
         variant.outputs.forEach { output ->
-            output.outputFileName.set(output.versionName.map { "Eta-v$it.apk" })
+            output.outputFileName.set(output.versionName.map { "Eta-v$it$buildFileSuffix.apk" })
         }
     }
 }

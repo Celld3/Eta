@@ -138,6 +138,12 @@ android {
         checkReleaseBuilds = false
         // versionCode 采用日期编码，已发布值只能递增；上限 2100000000 足够覆盖到 2099 年。
         disable += "HighAppVersionCode"
+        // 默认连测试源码一起分析。lintAnalyzeDebugUnitTest 实测要 176s，比被测代码
+        // 本身的分析还慢；测试代码不进 APK，这里的告警对产物没有影响。
+        // 默认跳过，需要时用 -Peta.lintCheckTestSources=true 打开。
+        checkTestSources =
+            (findProperty("eta.lintCheckTestSources") ?: "false").toString().toBoolean()
+        checkDependencies = false
     }
 
     testOptions {

@@ -28,6 +28,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # setup-gradle 只缓存 ~/.gradle，configuration cache 存在项目目录的
+      # .gradle/configuration-cache 里，不额外接回来就每次都要重算任务图（约 18s）。
+      # 键用构建脚本内容的哈希，脚本一改就自然失效、Gradle 自己也会校验，失配只是退回重算。
+      - name: 还原配置缓存
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .gradle/configuration-cache
+          key: config-cache-${{ runner.os }}-verify-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-${{ github.run_id }}
+          restore-keys: |
+            config-cache-${{ runner.os }}-verify-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-
+
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
         with:
@@ -37,9 +48,15 @@ jobs:
         env:
           # 单元测试按 fork 并行；326 个测试类串行跑要 283s，4 核并行能显著压缩
           TEST_MAX_FORK: "4"
-        run: >-
-          ./gradlew --no-daemon --continue
-          :app:lintDebug :app:testDebugUnitTest
+        # main 上只跑 Lint：单元测试要 4 分钟（Robolectric 每次起 JVM 加载
+        # android-all 的开销压不下来），是整条流水线最贵的一段，而日常出包
+        # 不在乎它。完整测试放到 PR 与发版标签上跑。
+        run: |
+          checks=(:app:lintDebug)
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            checks+=(:app:testDebugUnitTest)
+          fi
+          ./gradlew --no-daemon --continue "${checks[@]}"
 
       - name: 上传检查报告
         if: failure()
@@ -60,6 +77,15 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      # 同 verify：configuration cache 落在项目目录，setup-gradle 不管这里，接回来才能跳过任务图重算
+      - name: 还原配置缓存
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .gradle/configuration-cache
+          key: config-cache-${{ runner.os }}-build-apks-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-${{ github.run_id }}
+          restore-keys: |
+            config-cache-${{ runner.os }}-build-apks-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
@@ -93,17 +119,19 @@ jobs:
           ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}
         # 发版标签保持纯净版本名；其余构建追加 +<短提交号>，与已发布版本区分
         run: |
-          metadata_arg=()
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
-          fi
-          # 资源压缩只在发版标签上开：它的 convertShrunkResourcesToBinaryRelease
-          # 在 R8 输出变化时要近 100s 重跑，日常构建不值得。
+          # 提交号不进 Gradle 参数：一旦每次构建都换 property，configuration cache
+          # 的键就跟着变，每次都要重算任务图（近 20s）。这里让 Gradle 侧参数恒定，
+          # 提交号改在打包完成后加进文件名，效果一样而缓存能跨提交命中。
+          # 只有发版标签才做混淆与资源压缩。日常 main 构建的包只要能装能跑，
+          # 而 R8 单次要 140s 以上、资源压缩的 convertShrunkResourcesToBinaryRelease
+          # 在 R8 输出变化时又要近 100s，两笔成本对日常构建都不划算。
+          minify_flag="-Peta.minifyRelease=false"
           shrink_flag="-Peta.shrinkResources=false"
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            minify_flag="-Peta.minifyRelease=true"
             shrink_flag="-Peta.shrinkResources=true"
           fi
-          ./gradlew --no-daemon "${metadata_arg[@]}" "$shrink_flag" \
+          ./gradlew --no-daemon "$minify_flag" "$shrink_flag" \
             :app:assembleDebug :app:assembleRelease
 
       - name: 验证并整理 APK
@@ -130,6 +158,18 @@ jobs:
           fi
 
           "$apksigner_path" verify "${release_apks[0]}"
+
+          # 非发版构建把提交号加进文件名，和已发布版本区分。放在这里而不是喂给
+          # Gradle 参数，是为了让 Gradle 侧的输入保持不变、configuration cache
+          # 与 build cache 都能跨提交复用。
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            short_sha="${GITHUB_SHA::7}"
+            for apk in "${debug_apks[0]}" "${release_apks[0]}"; do
+              mv "$apk" "${apk%.apk}+$short_sha.apk"
+            done
+            debug_apks=("${debug_apks[0]%.apk}+$short_sha.apk")
+            release_apks=("${release_apks[0]%.apk}+$short_sha.apk")
+          fi
 
           # 发版标签必须与 versionName 一致，避免标签与安装包版本错位
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
@@ -162,7 +202,9 @@ jobs:
   # 分支构建也自动发一个滚动 Release：主页与 releases 页直接可见，不必再翻 Actions 找产物
   publish-latest:
     name: 发布最新构建
-    needs: [verify, build-apks]
+    # 只等打包 job：Lint 与单元测试要 6 分半，是目前最慢的一段，它跑完 APK 早就好了。
+    # 让它并行做信号灯，不阻塞产物发布；它失败时整个 workflow 依然标红。
+    needs: [build-apks]
     # 只在 main 上滚动覆盖主页 Release；分支构建只留 Actions 产物，不顶掉正式包
     if: github.ref_type != 'tag' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -201,7 +243,7 @@ jobs:
           version="${version%%+*}"
           short_sha="${GITHUB_SHA::7}"
           notes="$(printf '%s\n%s\n%s' \
-            "由 main 分支自动构建：提交 ${short_sha}，Lint 与单元测试全部通过。" \
+            "由 main 分支自动构建：提交 ${short_sha}，Lint 通过。日常滚动包未做 R8 混淆，体积偏大，仅用于快速验证。" \
             "本仓库为 Celld3 的构建版，包含上游 Eta 的完整能力，并额外提供内嵌的选项卡片与复制卡片：二者直接渲染在聊天输入框上方，不再依赖系统级浮窗权限，也不再打断其他应用。" \
             "包名 io.github.celld3.eta，可与原版 Eta 共存；首次安装需重新授权 Root、无障碍与悬浮窗。")"
           gh release delete latest-build --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true

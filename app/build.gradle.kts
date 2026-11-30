@@ -79,11 +79,17 @@ android {
         release {
             versionNameSuffix = ""
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = true
+            // R8 全程序分析单次要 140s 以上，比其余所有任务加起来还贵。日常 main 构建
+            // 只需要能装能跑的包，混淆那几个 MB 的体积收益不值得这个时间，CI 日常构建
+            // 传 -Peta.minifyRelease=false 关掉；发版标签保持默认 true，正式包依旧混淆。
+            val minifyRelease =
+                (findProperty("eta.minifyRelease") ?: "true").toString().toBoolean()
+            isMinifyEnabled = minifyRelease
             // 资源压缩的后期步骤（convertShrunkResourcesToBinaryRelease）在 R8 输出变化时
             // 要近 100s 重跑，而日常 CI 构建并不需要那几个 MB 的体积收益。默认关闭，
-            // 发版时用 -Peta.shrinkResources=true 打开。
-            isShrinkResources = (findProperty("eta.shrinkResources") ?: "false").toString().toBoolean()
+            // 发版时用 -Peta.shrinkResources=true 打开。AGP 不允许在没有 R8 时压缩资源。
+            isShrinkResources = minifyRelease &&
+                (findProperty("eta.shrinkResources") ?: "false").toString().toBoolean()
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

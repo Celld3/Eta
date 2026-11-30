@@ -16,10 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 与打包并行，且不接触签名 Secrets。它不挡出包（publish-latest 只等 build-apks），
-  # 所以即使 Lint 花掉 3 分钟，也不影响 APK 到手的时刻。
+  # 日常推 main 不跑：Lint 单个分片就要 160s，比整个打包还慢三倍，而它查的是
+  # 代码风格与潜在缺陷，不是能不能编出包。要检查时手动 dispatch、或发版 tag 时自动跑；
+  # PR 另有 pr-check.yml 完整跑 Lint + 单元测试 + Debug 构建。
   verify:
     name: Lint 与单元测试
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
 

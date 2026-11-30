@@ -277,7 +277,7 @@ jobs:
     # main 推送时 verify 是 skipped，不带 always() 这个 job 会被连带跳过，所以要两个一起写
     if: always() && failure()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
       actions: read
@@ -298,9 +298,18 @@ jobs:
               --jq '.jobs[] | select(.conclusion == "failure") | .id'); do
             job_name="$(gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" --jq .name)"
             echo "## $job_name" >> "$report"
-            if ! gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" \
-                > "$RUNNER_TEMP/job.zip" 2>/dev/null; then
-              echo "日志尚未就绪，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
+            # 日志要等该 job 结束后才生成，刚失败时取会 404；最多等 2 分钟
+            ready=false
+            for _ in $(seq 1 24); do
+              if gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" \
+                  > "$RUNNER_TEMP/job.zip" 2>/dev/null; then
+                ready=true
+                break
+              fi
+              sleep 5
+            done
+            if [[ "$ready" != true ]]; then
+              echo "日志两分钟内未就绪，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
               continue
             fi
             # 日志是 zip 包；去掉时间戳前缀，只留错误上下文，免得评论被几万行刷屏

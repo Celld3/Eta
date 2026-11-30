@@ -1,6 +1,14 @@
 name: 配置 Eta 构建环境
 description: 安装 JDK、Gradle 与 Android SDK，供 PR Check 和 Eta Build 共用
 
+inputs:
+  cache-read-only:
+    description: >-
+      只读缓存。设为 false 才允许写回 build cache；只读时 Gradle 结束阶段不会保存状态，
+      新增的编译产物永远进不了缓存，缓存也就永远不增长。
+    required: false
+    default: "true"
+
 runs:
   using: composite
   steps:
@@ -15,6 +23,7 @@ runs:
       uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
       with:
         cache-provider: enhanced
+        cache-read-only: ${{ inputs.cache-read-only }}
 
     - name: 配置 Android SDK 工具
       uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4

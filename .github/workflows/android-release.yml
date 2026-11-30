@@ -16,9 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 与打包并行且不接触签名 Secrets；失败不影响 APK 上传，但会阻止发版草稿
+  # main 推送只负责出包。Lint 单个分析分片就要 113s、单元测试再要 4 分钟，
+  # 而这两件事在 PR（pr-check.yml）与发版标签上都会完整跑一遍，日常推送重复跑只是拖慢取包。
+  # 编译本身有没有问题由 build-apks 直接暴露，失败日志在打包 job 里看。
   verify:
     name: Lint 与单元测试
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -28,16 +31,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # setup-gradle 只缓存 ~/.gradle，configuration cache 存在项目目录的
-      # .gradle/configuration-cache 里，不额外接回来就每次都要重算任务图（约 18s）。
-      # 键用构建脚本内容的哈希，脚本一改就自然失效、Gradle 自己也会校验，失配只是退回重算。
+      # 与打包 job 共用同一份配置缓存：任务图一致，谁先跑完谁存，另一个直接命中
       - name: 还原配置缓存
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .gradle/configuration-cache
-          key: config-cache-${{ runner.os }}-verify-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-${{ github.run_id }}
+          key: config-cache-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
-            config-cache-${{ runner.os }}-verify-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-
+            config-cache-${{ runner.os }}-
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
@@ -48,15 +49,10 @@ jobs:
         env:
           # 单元测试按 fork 并行；326 个测试类串行跑要 283s，4 核并行能显著压缩
           TEST_MAX_FORK: "4"
-        # main 上只跑 Lint：单元测试要 4 分钟（Robolectric 每次起 JVM 加载
-        # android-all 的开销压不下来），是整条流水线最贵的一段，而日常出包
-        # 不在乎它。完整测试放到 PR 与发版标签上跑。
-        run: |
-          checks=(:app:lintDebug)
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            checks+=(:app:testDebugUnitTest)
-          fi
-          ./gradlew --no-daemon --continue "${checks[@]}"
+        # 发版前必须全绿，两样都跑
+        run: >-
+          ./gradlew --no-daemon --continue
+          :app:lintDebug :app:testDebugUnitTest
 
       - name: 上传检查报告
         if: failure()
@@ -78,14 +74,17 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      # 同 verify：configuration cache 落在项目目录，setup-gradle 不管这里，接回来才能跳过任务图重算
+      # setup-gradle 只缓存 ~/.gradle，configuration cache 存在项目目录的
+      # .gradle/configuration-cache 里，不接回来就每次都要重算任务图（约 18s）。
+      # 键带 run_id 让每次都能存新条目（Gradle 自己会校验内容是否仍可用），
+      # restore-keys 前缀命中上一次的，未命中只是退回重算，不会出错。
       - name: 还原配置缓存
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .gradle/configuration-cache
-          key: config-cache-${{ runner.os }}-build-apks-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-${{ github.run_id }}
+          key: config-cache-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
-            config-cache-${{ runner.os }}-build-apks-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle/**', 'gradle.properties') }}-
+            config-cache-${{ runner.os }}-
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build

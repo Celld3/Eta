@@ -97,7 +97,13 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
           fi
-          ./gradlew --no-daemon "${metadata_arg[@]}" \
+          # 资源压缩只在发版标签上开：它的 convertShrunkResourcesToBinaryRelease
+          # 在 R8 输出变化时要近 100s 重跑，日常构建不值得。
+          shrink_flag="-Peta.shrinkResources=false"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            shrink_flag="-Peta.shrinkResources=true"
+          fi
+          ./gradlew --no-daemon "${metadata_arg[@]}" "$shrink_flag" \
             :app:assembleDebug :app:assembleRelease
 
       - name: 验证并整理 APK

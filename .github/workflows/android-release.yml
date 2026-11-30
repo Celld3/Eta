@@ -30,10 +30,12 @@ jobs:
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
+        with:
+          cache-read-only: "true"
 
       - name: Lint 与单元测试
         run: >-
-          ./gradlew --no-daemon --no-configuration-cache --continue
+          ./gradlew --no-daemon
           :app:lintDebug :app:testDebugUnitTest
 
       - name: 上传检查报告
@@ -58,6 +60,9 @@ jobs:
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
+        with:
+          # 这个 job 负责产出 APK，放开写缓存，编译产物才能在下次构建复用
+          cache-read-only: "false"
 
       - name: 还原发布证书
         env:
@@ -89,7 +94,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
           fi
-          ./gradlew --no-daemon --no-configuration-cache "${metadata_arg[@]}" \
+          ./gradlew --no-daemon "${metadata_arg[@]}" \
             :app:assembleDebug :app:assembleRelease
 
       - name: 验证并整理 APK
@@ -181,9 +186,10 @@ jobs:
             exit 1
           fi
           apk="${release_apks[0]}"
-          # 形如 Eta-v3.4.0+6d7cfb3.apk，去掉前缀与后缀就是版本名
+          # 形如 Eta-v3.4.0+6d7cfb3.apk：去掉前缀与后缀，再砍掉 +<提交号> 才是版本名
           version="$(basename "$apk" .apk)"
           version="${version#Eta-}"
+          version="${version%%+*}"
           short_sha="${GITHUB_SHA::7}"
           notes="$(printf '%s\n%s\n%s' \
             "由 main 分支自动构建：提交 ${short_sha}，Lint 与单元测试全部通过。" \

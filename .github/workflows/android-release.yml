@@ -292,32 +292,46 @@ jobs:
           printf '自动构建失败：提交 %s，运行 %s。\n\n' \
             "${GITHUB_SHA:0:7}" "$GITHUB_RUN_ID" > "$report"
 
-          # 只用 gh run view --log 取整份文本：gh api 取 job 日志会 302 到对象存储，
-          # 重定向后不带认证头，返回 401，之前因此误判成"日志未就绪"。
-          # 失败 job 结束后日志才可下载，刚失败时还没生成，所以先重试等它出现。
-          log="$RUNNER_TEMP/run.log"
-          got=false
-          for _ in $(seq 1 24); do
-            if gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --log > "$log" 2>/dev/null \
-                && [[ -s "$log" ]]; then
-              got=true
-              break
+          # 按 job 取日志，不用 gh run view --log：那个要求整个 run 已结束，
+          # 而本 job 自己还在跑，run 永远处于 in_progress，会一直重试到超时。
+          # 也不能直接用 gh api 取 job 日志：它 302 到对象存储，重定向后仍带
+          # Authorization，对象存储会拒绝。这里手动取 Location，再裸取一次。
+          for job_id in $(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.conclusion == "failure") | .id'); do
+            job_name="$(gh api "/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" --jq .name)"
+            echo "## $job_name" >> "$report"
+
+            # 日志要等该 job 结束后才生成，刚失败时可能还没好，最多等 2 分钟
+            loc=""
+            for _ in $(seq 1 24); do
+              loc="$(curl -sS -o /dev/null -D - \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" \
+                | tr -d '\r' | awk 'tolower($1) == "location:" {print $2}')"
+              [[ -n "$loc" ]] && break
+              sleep 5
+            done
+
+            if [[ -z "$loc" ]]; then
+              echo "日志两分钟内未就绪，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
+              echo >> "$report"
+              continue
             fi
-            sleep 5
+
+            curl -sS -o "$RUNNER_TEMP/job.zip" "$loc"
+            # 日志是 zip；去掉时间戳前缀，只留错误上下文，免得评论被几万行刷屏
+            unzip -p "$RUNNER_TEMP/job.zip" \
+              | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' \
+              | grep -E '^e: |FAILED|error:|Execution failed|Caused by:|BUILD FAILED|What went wrong|Unresolved reference|^> Task' \
+              | tail -n 120 \
+              | sed 's/^/    /' >> "$report" || true
+            echo >> "$report"
           done
 
-          if [[ "$got" != true ]]; then
-            echo "日志两分钟内未就绪，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
-          else
-            # 每行形如 "Job名\tStep名\t时间戳 正文"；去掉前缀只留正文，再只挑错误行
-            sed -E 's/^[^\t]*\t[^\t]*\t//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' "$log" \
-              | grep -E '^e: |FAILED|error:|Execution failed|Caused by:|BUILD FAILED|What went wrong|Unresolved reference' \
-              | grep -v '汇报构建失败' \
-              | tail -n 150 \
-              | sed 's/^/    /' >> "$report" || true
-            if [[ $(wc -l < "$report") -le 3 ]]; then
-              echo "未匹配到明确的错误行，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
-            fi
+          # 一条错误都没抓到就别发空评论，写清楚去哪儿看
+          if [[ $(grep -cv '^$' "$report") -le 1 ]]; then
+            echo "未匹配到明确的错误行，请到 Actions 页面查看运行 $GITHUB_RUN_ID。" >> "$report"
           fi
 
           jq -Rs '{body: .}' "$report" > "$RUNNER_TEMP/payload.json"

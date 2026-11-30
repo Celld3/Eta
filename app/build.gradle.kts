@@ -80,7 +80,10 @@ android {
             versionNameSuffix = ""
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
-            isShrinkResources = true
+            // 资源压缩的后期步骤（convertShrunkResourcesToBinaryRelease）在 R8 输出变化时
+            // 要近 100s 重跑，而日常 CI 构建并不需要那几个 MB 的体积收益。默认关闭，
+            // 发版时用 -Peta.shrinkResources=true 打开。
+            isShrinkResources = (findProperty("eta.shrinkResources") ?: "false").toString().toBoolean()
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -1,3 +1,6 @@
+// CI 故意插入的编译错误（第四轮，最终验证），随后立即撤回
+private val __ciIntentionalError4: Int = "notAnInt"
+
 package io.github.mangi.eta
 
 internal object AppProcessPolicy {

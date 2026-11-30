@@ -319,9 +319,16 @@ jobs:
               continue
             fi
 
-            curl -sS -o "$RUNNER_TEMP/job.zip" "$loc"
-            # 日志是 zip；去掉时间戳前缀，只留错误上下文，免得评论被几万行刷屏
-            unzip -p "$RUNNER_TEMP/job.zip" \
+            curl -sS -o "$RUNNER_TEMP/job.log" "$loc"
+            # 对象存储给的可能是纯文本 job-logs.txt，也可能是 zip 包里的若干分片，
+            # 两种都要能吃：能解压的走 unzip，否则按纯文本读
+            if unzip -t "$RUNNER_TEMP/job.log" > /dev/null 2>&1; then
+              raw="$(unzip -p "$RUNNER_TEMP/job.log")"
+            else
+              raw="$(cat "$RUNNER_TEMP/job.log")"
+            fi
+            # 去掉时间戳前缀，只留错误上下文，免得评论被几万行刷屏
+            printf '%s\n' "$raw" \
               | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' \
               | grep -E '^e: |FAILED|error:|Execution failed|Caused by:|BUILD FAILED|What went wrong|Unresolved reference|^> Task' \
               | tail -n 120 \

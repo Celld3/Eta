@@ -180,6 +180,18 @@ androidComponents {
     }
 }
 
+// lintDebug 会为 main、unitTest、androidTest 各建一份分析分片，其中 unitTest 与
+// androidTest 的分片要把主源码再扫一遍，实测多花近 120s，而它们只影响测试代码的告警。
+// 主源码由 lintAnalyzeDebug 覆盖，这里默认关掉两个测试分片；需要时传
+// -Peta.lintCheckTestSources=true 打开。
+val lintCheckTestSources =
+    (findProperty("eta.lintCheckTestSources") ?: "false").toString().toBoolean()
+tasks.matching {
+    it.name.matches(Regex("lintAnalyze(\\w+)?(UnitTest|AndroidTest)"))
+}.configureEach {
+    enabled = lintCheckTestSources
+}
+
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.jsoup)

@@ -16,12 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # main 推送只负责出包。Lint 单个分析分片就要 113s、单元测试再要 4 分钟，
-  # 而这两件事在 PR（pr-check.yml）与发版标签上都会完整跑一遍，日常推送重复跑只是拖慢取包。
-  # 编译本身有没有问题由 build-apks 直接暴露，失败日志在打包 job 里看。
+  # 与打包并行，且不接触签名 Secrets。它不挡出包（publish-latest 只等 build-apks），
+  # 所以即使 Lint 花掉 3 分钟，也不影响 APK 到手的时刻。
   verify:
     name: Lint 与单元测试
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -49,10 +47,14 @@ jobs:
         env:
           # 单元测试按 fork 并行；326 个测试类串行跑要 283s，4 核并行能显著压缩
           TEST_MAX_FORK: "4"
-        # 发版前必须全绿，两样都跑
-        run: >-
-          ./gradlew --no-daemon --continue
-          :app:lintDebug :app:testDebugUnitTest
+        # main 推送只跑 Lint：单元测试要 4 分钟（326 个测试类，Robolectric 起 JVM
+        # 加载 android-all 的开销压不下去），除发版标签外不值得每次都跑。
+        run: |
+          checks=(:app:lintDebug)
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            checks+=(:app:testDebugUnitTest)
+          fi
+          ./gradlew --no-daemon --continue "${checks[@]}"
 
       - name: 上传检查报告
         if: failure()
@@ -106,13 +108,15 @@ jobs:
             echo "::error::缺少 Release 签名 Secrets，请检查仓库的 Actions Secrets。"
             exit 1
           fi
+          # 落盘到工作区固定路径，不用 runner.temp：后者每次运行都是新目录，
+          # 而签名文件路径会被 Gradle 当作配置输入，一变 configuration cache 就整体失效
           printf '%s' "$ETA_RELEASE_KEYSTORE_BASE64" \
             | base64 --decode \
-            > "$RUNNER_TEMP/eta-release.jks"
+            > .ci-eta-release.jks
 
       - name: 构建 Debug 与 Release APK
         env:
-          ETA_RELEASE_STORE_FILE: ${{ runner.temp }}/eta-release.jks
+          ETA_RELEASE_STORE_FILE: ${{ github.workspace }}/.ci-eta-release.jks
           ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_RELEASE_STORE_PASSWORD }}
           ETA_RELEASE_KEY_ALIAS: ${{ secrets.ETA_RELEASE_KEY_ALIAS }}
           ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}

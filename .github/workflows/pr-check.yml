@@ -28,6 +28,9 @@ jobs:
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
+        with:
+          # PR 来自 fork 时无权写缓存，这里保持只读
+          cache-read-only: "true"
 
       # PR 来自 fork 时拿不到 Secrets，这里只做无需签名的检查
       # 提交号取 PR 头部提交，而非 GitHub 生成的临时合并提交
@@ -35,7 +38,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
-          ./gradlew --no-daemon --no-configuration-cache --continue
+          ./gradlew --no-daemon --continue
           "-Peta.buildMetadata=${HEAD_SHA::7}"
           :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 

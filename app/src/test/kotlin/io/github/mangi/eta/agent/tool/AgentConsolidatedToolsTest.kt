@@ -379,7 +379,8 @@ class AgentConsolidatedToolsTest {
             capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true),
         )
         val names = full.toolNames()
-        assertEquals(55, names.size)
+        // fork 新增 ask_choice 选项卡片工具，比上游多 1 个。
+        assertEquals(56, names.size)
         assertTrue(
             setOf(
                 "device_info", "device_control",

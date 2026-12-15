@@ -22,6 +22,8 @@ class McpServerToolPolicyTest {
             "memory_get", "memory_write", "character_memory_get", "character_memory_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github", "generate_image",
+            // fork：选项卡片依赖本机浮窗，不对 MCP 外部会话开放。
+            "ask_choice",
         )
         val unclassified = AgentToolRequirements.toolNames - McpServerToolPolicy.classifiedToolNames - excluded
         assertEquals(emptySet<String>(), unclassified)

@@ -373,17 +373,20 @@ internal class AgentRuntimeOverlayHost(
         stageParams = stageLp
 
         // ── 2. 零绘制隐形触控热区代理：仅覆盖收起态卡片局部范围，透明无画面，移位与缩放对肉眼完全不可见 ──
-        val proxy = createInvisibleTouchProxyView()
-        gestureEngine.installOn(proxy)
-        val proxyLp = buildTouchProxyLayoutParams()
-        runCatching { wm.addView(proxy, proxyLp) }.onFailure { throwable ->
-            AndroidAgentLogger.warnThrottled("runtime_touch_proxy_add_view_failed") {
-                "Agent runtime touch proxy addView failed: type=${throwable.safeLogType()}"
+        // fork：外观页隐藏状态胶囊时，不挂代理热区，否则透明代理仍会拦截底下应用的触摸。
+        if (!hideCapsule.value) {
+            val proxy = createInvisibleTouchProxyView()
+            gestureEngine.installOn(proxy)
+            val proxyLp = buildTouchProxyLayoutParams()
+            runCatching { wm.addView(proxy, proxyLp) }.onFailure { throwable ->
+                AndroidAgentLogger.warnThrottled("runtime_touch_proxy_add_view_failed") {
+                    "Agent runtime touch proxy addView failed: type=${throwable.safeLogType()}"
+                }
             }
+            touchProxyView = proxy
+            touchProxyParams = proxyLp
+            updateTouchProxyGestureExclusion(proxy)
         }
-        touchProxyView = proxy
-        touchProxyParams = proxyLp
-        updateTouchProxyGestureExclusion(proxy)
 
         if (virtualDisplayState.value.active) {
             scheduleAutoSideParkIfEligible()
@@ -642,7 +645,7 @@ internal class AgentRuntimeOverlayHost(
         val stage = capsuleView
         val stageLp = stageParams
         if (stage != null && stageLp != null) {
-            val stageTouchable = capsuleExpanded.value && !capsuleYielded.value
+            val stageTouchable = !hideCapsule.value && capsuleExpanded.value && !capsuleYielded.value
             val stageFocusable = stageTouchable && capsuleSupplementFocusable.value
             var nextStageFlags = BASE_FULLSCREEN_STAGE_FLAGS
             if (!stageFocusable) {

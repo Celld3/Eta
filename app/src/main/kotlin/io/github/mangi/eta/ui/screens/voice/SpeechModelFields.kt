@@ -33,7 +33,7 @@ internal fun SpeechAsrModelRow(store: SpeechSettingsStore) {
         AsrProvider.DOUBAO -> settings.doubaoAsr.resourceId
         AsrProvider.MIMO -> settings.mimoAsr.model
         AsrProvider.OPENAI_COMPATIBLE -> settings.openaiAsr.model
-        AsrProvider.DEEPSEEK -> ""
+        AsrProvider.DEEPSEEK, AsrProvider.LOCAL -> ""
     }
     val items = presets.map { preset ->
         DropdownItem(

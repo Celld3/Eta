@@ -4,9 +4,9 @@ import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -159,9 +159,7 @@ internal class SpeechInputController(
                     }
                     try {
                         // 本地识别同样走流式通道：边说边出字，结束时由录音器收尾。
-                        if (config.asr == AsrProvider.QWEN_REALTIME || config.asr == AsrProvider.DOUBAO ||
-                            config.asr == AsrProvider.LOCAL
-                        ) {
+                        if (SpeechModelCatalog.asrCapabilities(config.asr).streaming) {
                             recognizeStream(
                                 config,
                                 secrets,

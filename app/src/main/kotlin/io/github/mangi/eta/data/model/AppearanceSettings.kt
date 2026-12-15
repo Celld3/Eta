@@ -1,11 +1,17 @@
 package io.github.mangi.eta.data.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
 
-/** 界面缩放的可选区间；超出范围的值在读取时收敛，避免脏值把布局撑坏。 */
-const val MIN_INTERFACE_SCALE = 0.8f
-const val MAX_INTERFACE_SCALE = 1.1f
-const val DEFAULT_INTERFACE_SCALE = 1f
+const val MIN_APPEARANCE_DENSITY_SCALE = 0.8f
+const val MAX_APPEARANCE_DENSITY_SCALE = 1.1f
+const val DEFAULT_APPEARANCE_DENSITY_SCALE = 1f
+
+fun normalizeAppearanceDensityScale(value: Float): Float {
+    if (!value.isFinite()) return DEFAULT_APPEARANCE_DENSITY_SCALE
+    val clamped = value.coerceIn(MIN_APPEARANCE_DENSITY_SCALE, MAX_APPEARANCE_DENSITY_SCALE)
+    return (clamped * 100f).roundToInt() / 100f
+}
 
 @Serializable
 data class AppearanceSettings(
@@ -17,16 +23,12 @@ data class AppearanceSettings(
     val progressiveBlurEnabled: Boolean = true,
     val swipeDismissEnabled: Boolean = true,
     val predictiveBackEnabled: Boolean = true,
-    val interfaceScale: Float = DEFAULT_INTERFACE_SCALE,
+    val densityScale: Float = DEFAULT_APPEARANCE_DENSITY_SCALE,
     /** 运行浮窗：隐藏屏幕四周的彩虹流光。 */
     val hideOverlayGlow: Boolean = false,
     /** 运行浮窗：隐藏顶部状态胶囊（状态与停止改由常驻通知承载）。 */
     val hideOverlayCapsule: Boolean = false,
-) {
-    fun normalized(): AppearanceSettings = copy(
-        interfaceScale = normalizeInterfaceScale(interfaceScale),
-    )
-}
+)
 
 @Serializable
 enum class AppearanceThemeMode(val persistedValue: String) {
@@ -77,10 +79,3 @@ enum class AppearanceAccentColor(val persistedValue: String) {
     }
 }
 
-/** 把任意来源的缩放值收敛到可渲染区间；NaN 与无穷退回默认值。 */
-fun normalizeInterfaceScale(value: Float): Float =
-    if (value.isFinite()) {
-        value.coerceIn(MIN_INTERFACE_SCALE, MAX_INTERFACE_SCALE)
-    } else {
-        DEFAULT_INTERFACE_SCALE
-    }

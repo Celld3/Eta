@@ -27,7 +27,10 @@ val buildMetadata = providers.gradleProperty("eta.buildMetadata").orNull?.takeIf
 require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+"))) {
     "eta.buildMetadata 只能包含字母、数字、点和连字符"
 }
-val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
+// 提交号不再写进 versionName：versionName 会进入 AndroidManifest，一旦随提交变化，
+// manifest 合并、R8、资源打包等下游任务的缓存键就全部失效，CI 每次只能全量重跑。
+// 这里把提交号留到输出文件名上，manifest 与 versionName 保持稳定，缓存才跨提交复用。
+val buildFileSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 
 android {
     namespace = "io.github.mangi.eta"
@@ -69,15 +72,24 @@ android {
     buildTypes {
         debug {
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
-            versionNameSuffix = "-debug" + buildMetadataSuffix
+            versionNameSuffix = "-debug"
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
         }
         release {
-            versionNameSuffix = buildMetadataSuffix
+            versionNameSuffix = ""
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // R8 全程序分析单次要 140s 以上，比其余所有任务加起来还贵。日常 main 构建
+            // 只需要能装能跑的包，混淆那几个 MB 的体积收益不值得这个时间，CI 日常构建
+            // 传 -Peta.minifyRelease=false 关掉；发版标签保持默认 true，正式包依旧混淆。
+            val minifyRelease =
+                (findProperty("eta.minifyRelease") ?: "true").toString().toBoolean()
+            isMinifyEnabled = minifyRelease
+            // 资源压缩的后期步骤（convertShrunkResourcesToBinaryRelease）在 R8 输出变化时
+            // 要近 100s 重跑，而日常 CI 构建并不需要那几个 MB 的体积收益。默认关闭，
+            // 发版时用 -Peta.shrinkResources=true 打开。AGP 不允许在没有 R8 时压缩资源。
+            isShrinkResources = minifyRelease &&
+                (findProperty("eta.shrinkResources") ?: "false").toString().toBoolean()
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -126,12 +138,22 @@ android {
         checkReleaseBuilds = false
         // versionCode 采用日期编码，已发布值只能递增；上限 2100000000 足够覆盖到 2099 年。
         disable += "HighAppVersionCode"
+        // 默认连测试源码一起分析。lintAnalyzeDebugUnitTest 实测要 176s，比被测代码
+        // 本身的分析还慢；测试代码不进 APK，这里的告警对产物没有影响。
+        // 默认跳过，需要时用 -Peta.lintCheckTestSources=true 打开。
+        checkTestSources =
+            (findProperty("eta.lintCheckTestSources") ?: "false").toString().toBoolean()
+        checkDependencies = false
     }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // Robolectric 在高版本 JDK 下需要访问内部 API，参数只作用于测试 JVM。
         unitTests.all {
+            // 单元测试默认只在单个 fork 里串行跑，CI 的 4 核基本闲置。326 个测试类，
+            // 实测 testDebugUnitTest 独占 283s。按核数并行，CI 通过 TEST_MAX_FORK 传入。
+            it.maxParallelForks = (System.getenv("TEST_MAX_FORK")
+                ?: Runtime.getRuntime().availableProcessors().coerceAtMost(4).toString()).toInt()
             it.jvmArgs(
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.util=ALL-UNNAMED",
@@ -150,11 +172,24 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        // 文件名只取 versionName：构建类型标记与 CI 构建元数据都由 versionNameSuffix 带出
+        // 文件名 = versionName + 构建元数据：versionName 保持稳定以复用缓存，
+        // 提交号只体现在这里，相邻构建的产物依旧不会互相覆盖
         variant.outputs.forEach { output ->
-            output.outputFileName.set(output.versionName.map { "Eta-v$it.apk" })
+            output.outputFileName.set(output.versionName.map { "Eta-v$it$buildFileSuffix.apk" })
         }
     }
+}
+
+// lintDebug 会为 main、unitTest、androidTest 各建一份分析分片，其中 unitTest 与
+// androidTest 的分片要把主源码再扫一遍，实测多花近 120s，而它们只影响测试代码的告警。
+// 主源码由 lintAnalyzeDebug 覆盖，这里默认关掉两个测试分片；需要时传
+// -Peta.lintCheckTestSources=true 打开。
+val lintCheckTestSources =
+    (findProperty("eta.lintCheckTestSources") ?: "false").toString().toBoolean()
+tasks.matching {
+    it.name.matches(Regex("lintAnalyze(\\w+)?(UnitTest|AndroidTest)"))
+}.configureEach {
+    enabled = lintCheckTestSources
 }
 
 dependencies {

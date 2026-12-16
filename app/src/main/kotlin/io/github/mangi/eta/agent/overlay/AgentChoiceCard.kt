@@ -27,8 +27,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,10 +55,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.Info
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterials
@@ -68,6 +67,7 @@ import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 一个可点选的选项；推荐项由模型标注，界面只做轻量强调。 */
@@ -217,7 +217,7 @@ private fun ChoiceRow(
         if (chosen) {
             Spacer(Modifier.width(10.dp))
             Icon(
-                imageVector = MiuixIcons.Basic.Check,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = accent,
@@ -285,7 +285,7 @@ internal fun AgentInlineChoicePanel(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Info,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
                     contentDescription = null,
                     modifier = Modifier.size(15.dp),
                     tint = MiuixTheme.colorScheme.primary,
@@ -308,7 +308,7 @@ internal fun AgentInlineChoicePanel(
                 minHeight = 34.dp,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.ChevronForward,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                     contentDescription = null,
                     // 收起时朝上（提示可展开），展开时朝下。
                     modifier = Modifier.size(19.dp).rotate(if (collapsed) -90f else 90f),
@@ -321,7 +321,7 @@ internal fun AgentInlineChoicePanel(
                 minHeight = 34.dp,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Close,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                     contentDescription = null,
                     modifier = Modifier.size(19.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -406,7 +406,7 @@ internal fun AgentInlineChoicePanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Send),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = if (customField.text.isBlank()) {

@@ -5,10 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -18,9 +15,15 @@ import io.github.mangi.eta.data.backup.AutoBackupFile
 import io.github.mangi.eta.data.model.AutoBackupSettings
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,7 +50,9 @@ internal fun AutoBackupSection(
     onPickRetention: () -> Unit,
     onPickDirectory: (String?) -> Unit,
     onRequestExactAlarm: () -> Unit,
+    onRunNow: () -> Unit,
     onSelectHistory: (AutoBackupFile) -> Unit,
+    onDeleteHistory: (AutoBackupFile) -> Unit,
 ) {
     val directoryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -126,6 +131,12 @@ internal fun AutoBackupSection(
                     ),
                 )
             }
+            ArrowPreference(
+                title = stringResource(R.string.data_backup_auto_run_now),
+                summary = stringResource(R.string.data_backup_auto_run_now_summary),
+                enabled = !state.busy,
+                onClick = onRunNow,
+            )
         }
     }
 
@@ -139,7 +150,7 @@ internal fun AutoBackupSection(
             if (state.history.isEmpty()) {
                 BasicComponent(title = stringResource(R.string.data_backup_history_empty))
             } else {
-                state.history.forEachIndexed { index, entry ->
+                state.history.forEach { entry ->
                     ArrowPreference(
                         title = stringResource(
                             R.string.data_backup_history_entry,
@@ -147,6 +158,19 @@ internal fun AutoBackupSection(
                             formatSize(entry.sizeBytes),
                         ),
                         enabled = !state.busy,
+                        endActions = {
+                            IconButton(
+                                onClick = { onDeleteHistory(entry) },
+                                enabled = !state.busy,
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    contentDescription = stringResource(R.string.data_backup_history_delete),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                )
+                            }
+                        },
                         onClick = { onSelectHistory(entry) },
                     )
                 }
@@ -159,7 +183,9 @@ internal fun AutoBackupSection(
 private fun describeLastRun(settings: AutoBackupSettings): String {
     val at = settings.lastRunAt ?: return stringResource(R.string.data_backup_auto_never)
     return when (settings.lastRunSucceeded) {
-        true -> stringResource(R.string.data_backup_auto_last_success, formatDateTime(at))
+        true -> settings.lastBackupName?.let { name ->
+            stringResource(R.string.data_backup_auto_last_success_named, formatDateTime(at), name)
+        } ?: stringResource(R.string.data_backup_auto_last_success, formatDateTime(at))
         false -> stringResource(
             R.string.data_backup_auto_last_failure,
             formatDateTime(at),

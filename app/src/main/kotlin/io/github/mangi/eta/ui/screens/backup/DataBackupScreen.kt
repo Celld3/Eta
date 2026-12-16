@@ -51,8 +51,22 @@ internal fun DataBackupScreen(
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     val autoBackup = remember { AutoBackupStore(context, scope) }
+    // 记录条目与手动导入走同一个确认框：导入会整库清空重建，不能一点就覆盖。
     var pendingHistory by remember { mutableStateOf<AutoBackupFile?>(null) }
+    // 删除单独一个确认框：删除不可撤销，且和恢复是完全不同的风险。
+    var pendingDelete by remember { mutableStateOf<AutoBackupFile?>(null) }
     LaunchedEffect(Unit) { autoBackup.refresh() }
+    LaunchedEffect(autoBackup.deleteResult) {
+        val result = autoBackup.deleteResult ?: return@LaunchedEffect
+        val message = when {
+            result.localDeleted && result.safDeleted == true -> R.string.data_backup_history_deleted_both
+            result.localDeleted && result.safDeleted == false -> R.string.data_backup_history_deleted_local_kept_copy
+            result.localDeleted -> R.string.data_backup_history_deleted
+            else -> R.string.data_backup_history_delete_failed
+        }
+        Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
+        autoBackup.consumeDeleteResult()
+    }
 
     fun showFailure(throwable: Throwable) {
         if (throwable is CancellationException) throw throwable
@@ -105,22 +119,30 @@ internal fun DataBackupScreen(
     } else {
         stringResource(R.string.action_import)
     }
+    val importDialogVisible = showImportDialog || pendingHistory != null
     val onDismissImport: () -> Unit = {
         if (!busy) {
             showImportDialog = false
             pendingImportUri = null
+            pendingHistory = null
         }
     }
     val onConfirmImport: () -> Unit = {
         val uri = pendingImportUri
-        if (uri != null) {
+        val historyEntry = pendingHistory
+        if (uri != null || historyEntry != null) {
             showImportDialog = false
             scope.launch {
                 busy = true
+                autoBackup.setBusy(true)
                 try {
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: error(context.getString(R.string.data_backup_file_open_failed))
-                    val summary = input.use { onImport(it) }
+                    val summary = if (historyEntry != null) {
+                        historyEntry.file.inputStream().use { onImport(it) }
+                    } else {
+                        val input = context.contentResolver.openInputStream(uri!!)
+                            ?: error(context.getString(R.string.data_backup_file_open_failed))
+                        input.use { onImport(it) }
+                    }
                     Toast.makeText(
                         context,
                         context.getString(
@@ -134,7 +156,9 @@ internal fun DataBackupScreen(
                     showFailure(throwable)
                 } finally {
                     pendingImportUri = null
+                    pendingHistory = null
                     busy = false
+                    autoBackup.setBusy(false)
                 }
             }
         }
@@ -145,7 +169,7 @@ internal fun DataBackupScreen(
         onBack = onBack,
         overlay = {
             GlassDialog(
-                show = showImportDialog,
+                show = importDialogVisible,
                 backdrop = currentGlassOverlayBackdrop(),
                 title = stringResource(R.string.data_backup_import_confirm_title),
                 summary = stringResource(R.string.data_backup_import_confirm_summary),
@@ -158,6 +182,31 @@ internal fun DataBackupScreen(
                     confirmEnabled = !busy,
                     onCancel = onDismissImport,
                     onConfirm = onConfirmImport,
+                )
+            }
+            GlassDialog(
+                show = pendingDelete != null,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.data_backup_history_delete_confirm_title),
+                summary = pendingDelete?.let {
+                    stringResource(
+                        R.string.data_backup_history_delete_confirm_summary,
+                        formatDateTime(it.createdAt),
+                    )
+                } ?: "",
+                onDismissRequest = { if (!autoBackup.state.busy) pendingDelete = null },
+            ) {
+                DialogActions(
+                    confirmText = stringResource(R.string.data_backup_history_delete),
+                    destructive = true,
+                    cancelEnabled = !autoBackup.state.busy,
+                    confirmEnabled = !autoBackup.state.busy,
+                    onCancel = { pendingDelete = null },
+                    onConfirm = {
+                        val target = pendingDelete
+                        pendingDelete = null
+                        if (target != null) autoBackup.delete(target)
+                    },
                 )
             }
         },
@@ -218,30 +267,12 @@ internal fun DataBackupScreen(
                 onRequestExactAlarm = {
                     runCatching { context.startActivity(autoBackup.exactAlarmSettingsIntent()) }
                 },
+                onRunNow = autoBackup::runNow,
                 onSelectHistory = { entry ->
-                    // 历史条目就是一份完整备份文件，走与手动导入同一条 onImport 路径。
+                    // 不直接导入：历史条目也是一份完整备份，点错就会整库覆盖。
                     pendingHistory = entry
-                    scope.launch {
-                        busy = true
-                        try {
-                            val summary = entry.file.inputStream().use { onImport(it) }
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.data_backup_imported,
-                                    summary.conversationCount,
-                                    summary.providerCount,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } catch (throwable: Throwable) {
-                            showFailure(throwable)
-                        } finally {
-                            pendingHistory = null
-                            busy = false
-                        }
-                    }
                 },
+                onDeleteHistory = { entry -> pendingDelete = entry },
             )
         }
     }

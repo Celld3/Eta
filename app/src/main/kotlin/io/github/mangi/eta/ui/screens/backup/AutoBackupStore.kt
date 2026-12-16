@@ -8,7 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.backup.AutoBackupFile
 import io.github.mangi.eta.data.backup.AutoBackupScheduler
+import io.github.mangi.eta.data.backup.AutoBackupWorker
 import io.github.mangi.eta.data.backup.BackupHistoryStore
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +74,16 @@ internal class AutoBackupStore(
                 SettingsDataStore.setAutoBackupSettings { it.copy(retentionCount = count) }
                 val settings = SettingsDataStore.autoBackupSettings()
                 BackupHistoryStore.prune(appContext, settings.retentionCount)
+                // 改份数时同步淘汰 SAF 目录，否则那边仍会无限增长。
+                settings.safDirectoryUri?.let { uri ->
+                    runCatching {
+                        BackupHistoryStore.pruneSaf(appContext, uri, settings.retentionCount)
+                    }.onFailure {
+                        AndroidAgentLogger.warn(
+                            "Agent auto backup SAF prune on retention failed: type=${it.javaClass.simpleName}",
+                        )
+                    }
+                }
             }
             refresh()
         }
@@ -101,16 +113,71 @@ internal class AutoBackupStore(
         }
     }
 
-    fun removeHistory(entryName: String) {
+    /** 立即备份一次：不等待下一个计划点，用于临时造一份快照。 */
+    fun runNow() {
+        AutoBackupWorker.enqueue(appContext, reason = "manual")
+        refresh()
+    }
+
+    /** 亮给外部（导入流程）用的忙标志，避免导入期间还能再点记录或拨开关。 */
+    fun setBusy(busy: Boolean) {
+        state = state.copy(busy = busy)
+        if (!busy) refresh()
+    }
+
+    /**
+     * 手动删除一份自动备份：私有目录那份必删，额外副本目录里有同名文件时一起删。
+     *
+     * 两边成败分别统计，任一失败都不回滚另一边，最终通过 [AutoBackupStore.DeleteResult] 交给界面提示。
+     */
+    fun delete(entry: AutoBackupFile) {
         scope.launch {
-            withContext(Dispatchers.IO) { BackupHistoryStore.delete(appContext, entryName) }
+            val settings = withContext(Dispatchers.IO) { SettingsDataStore.autoBackupSettings() }
+            state = state.copy(busy = true)
+            val localDeleted = withContext(Dispatchers.IO) {
+                runCatching { BackupHistoryStore.delete(appContext, entry.name) }.getOrDefault(false)
+            }
+            val safDeleted = settings.safDirectoryUri?.let { uri ->
+                withContext(Dispatchers.IO) {
+                    runCatching { BackupHistoryStore.deleteSaf(appContext, uri, entry.name) }
+                        .getOrDefault(false)
+                }
+            }
+            if (!localDeleted) {
+                AndroidAgentLogger.warn("Agent auto backup delete failed: type=IOException")
+            }
+            // 删掉的正好是上次记录里那份时，清掉名字，避免设置页指向已不存在的文件。
+            if (settings.lastBackupName == entry.name) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        SettingsDataStore.setAutoBackupSettings { it.copy(lastBackupName = null) }
+                    }
+                }
+            }
+            state = state.copy(busy = false)
             refresh()
+            deleteResult = DeleteResult(
+                name = entry.name,
+                localDeleted = localDeleted,
+                safDeleted = safDeleted,
+            )
         }
     }
 
-    fun setBusy(busy: Boolean) {
-        state = state.copy(busy = busy)
+    /** 最近一次手动删除的结果，界面读走提示后置空。 */
+    var deleteResult by mutableStateOf<DeleteResult?>(null)
+        private set
+
+    fun consumeDeleteResult() {
+        deleteResult = null
     }
+
+    internal data class DeleteResult(
+        val name: String,
+        val localDeleted: Boolean,
+        /** null 表示没配置额外副本目录，不需要提示那一边的结果。 */
+        val safDeleted: Boolean?,
+    )
 
     fun exactAlarmSettingsIntent(): Intent =
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
@@ -118,6 +185,4 @@ internal class AutoBackupStore(
         } else {
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${appContext.packageName}"))
         }
-
-    fun retentionOptions(): List<Int> = listOf(3, 5, 7, 10, 14, 21, 30)
 }

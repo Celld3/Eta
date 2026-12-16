@@ -38,6 +38,10 @@ internal data class AgentChatUiState(
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
     val messageStartIndex: Int = 0,
     val hasEarlierMessages: Boolean = false,
+    /** 当前窗口之前（sort_index < messageStartIndex）已持久化消息的全量统计前缀。 */
+    val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    /** 活跃 run 当前段尚未落盘到消息气泡的在途累计统计。 */
+    val liveTurnUsage: LiveTurnUsageUi? = null,
     val conversationCharacterId: String? = null,
     val conversationCharacterName: String? = null,
     val conversationCharacterAvatarPath: String? = null,
@@ -78,6 +82,12 @@ data class ChoiceReceiptMessageUi(
 ) : AgentChatMessageUi
 
 @Immutable
+data class MessageSourceUi(
+    val url: String,
+    val title: String = "",
+)
+
+@Immutable
 data class AgentMessageUi(
     override val id: String,
     val content: String,
@@ -87,8 +97,7 @@ data class AgentMessageUi(
     val characterEditable: Boolean = false,
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
-    /** 仅当前内存会话展示，不进入消息存储、归档与导出。 */
-    val searchSuggestionsHtml: List<String> = emptyList(),
+    val sources: List<MessageSourceUi> = emptyList(),
 ) : AgentChatMessageUi
 
 enum class SystemNoticeCode(val wireValue: String) {
@@ -118,6 +127,8 @@ data class SystemNoticeMessageUi(
     val usage: TokenUsageUi? = null,
     val archiveId: String = "",
     val tokensBefore: Int? = null,
+    val summaryText: String? = null,
+    val coveredUserTurns: Int? = null,
 ) : AgentChatMessageUi
 
 @Immutable
